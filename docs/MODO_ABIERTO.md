@@ -19,3 +19,17 @@ OpenCode y no se tocaron. Android sigue aplicando sus propios permisos al proces
 
 No compilado ni probado en dispositivo (sin Android SDK en este entorno): ejecuta
 `./gradlew :core-security:test :core-agent:test :core-tools:test :app:assembleDebug`.
+
+## Desborde de contexto (HTTP 400 "maximum context length")
+
+Causa real: `CompactCapableModelClient` no lo implementaba ningún cliente, así que la compactación
+nunca se ejecutaba y el historial completo (incluidas todas las salidas de herramientas) se reenviaba
+en cada paso hasta superar la ventana del modelo.
+
+- **Poda de salidas antiguas** (como OpenCode): solo las salidas de herramientas más recientes
+  (~40k tokens) van completas al modelo; las anteriores se sustituyen por un marcador. No borra nada
+  de la base de datos. Ninguna salida individual pasa de 60 000 caracteres.
+- **Compactación real**: al llegar a min(70 % de la ventana, 300k tokens) el modelo resume el
+  historial antiguo por streaming y la conversación continúa; no se detiene la tarea.
+- **Reintento ante desborde**: si el proveedor devuelve context_length, compacta a la fuerza y
+  reintenta el paso (hasta 3 veces).
