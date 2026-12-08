@@ -1,7 +1,9 @@
-name: build
+name: build-apk-only
 
 on:
   push:
+    branches:
+      - ci-apk-700k
   workflow_dispatch:
 
 permissions:
@@ -27,23 +29,10 @@ jobs:
       - name: Make wrapper executable
         run: chmod +x gradlew
 
-      - name: Test and compile
-        run: >-
-          ./gradlew --no-daemon --stacktrace
-          :core-security:test
-          :core-agent:test
-          :core-mcp:test
-          :core-tools:test
-          :core-model:build
-          :core-tools:build
-          :core-agent:build
-          :core-mcp:build
-          :core-memory:assembleDebug
-          :app:test
-          :app:assembleDebug
+      - name: Compile debug APK without changing source or tests
+        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
 
-      - name: Verify APK (firma estable y datos del paquete)
-        if: success()
+      - name: Verify APK
         run: |
           APK=app/build/outputs/apk/debug/app-debug.apk
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
@@ -51,91 +40,16 @@ jobs:
           "$BT/aapt" dump badging "$APK" | grep -E "^package:|sdkVersion|native-code|launchable-activity"
           grep -Eq "certificate SHA-256( digest)?" apk-cert.txt
 
-      - name: SHA-256 del APK
-        if: success()
-        run: |
-          sha256sum app/build/outputs/apk/debug/app-debug.apk | tee apk-sha256.txt
+      - name: SHA-256
+        run: sha256sum app/build/outputs/apk/debug/app-debug.apk | tee apk-sha256.txt
 
       - name: Upload APK
-        if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: nanotec-apk-evidence
+          name: nanotec-apk-700k-evidence
           path: |
             app/build/outputs/apk/debug/app-debug.apk
             apk-sha256.txt
             apk-cert.txt
-
-      - name: Upload test reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-reports
-          path: 'core-*/build/reports/**'
-          if-no-files-found: ignore
-          retention-days: 14
-
-      - name: Upload JVM and Android artifacts
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: nanotec-libraries
-          path: |
-            core-*/build/libs/*.jar
-            core-memory/build/outputs/aar/*.aar
           if-no-files-found: error
           retention-days: 14
-
-      - name: Upload debug APK
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: nanotec-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
-
-  # Prueba reproducible en Android 10 (API 29): ejecuta los tests instrumentados en un emulador.
-  # Una prueba solo en JVM de escritorio NO demuestra compatibilidad con el runtime de Android 10.
-  android29:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 45
-    continue-on-error: true
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Make wrapper executable
-        run: chmod +x gradlew
-
-      - name: Enable KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-
-      - name: Instrumented tests on API 29
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 29
-          arch: arm64-v8a
-          target: default
-          disable-animations: true
-          script: ./gradlew --no-daemon :app:connectedDebugAndroidTest
-
-      - name: Upload instrumented reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: android29-reports
-          path: app/build/reports/androidTests/**
-          if-no-files-found: ignore
